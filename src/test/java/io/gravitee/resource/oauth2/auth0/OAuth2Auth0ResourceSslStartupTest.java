@@ -46,6 +46,7 @@ import io.gravitee.node.api.configuration.Configuration;
 import io.gravitee.node.container.spring.SpringEnvironmentConfiguration;
 import io.gravitee.resource.api.AbstractConfigurableResource;
 import io.gravitee.resource.oauth2.api.OAuth2Response;
+import io.gravitee.resource.oauth2.api.openid.UserInfoResponse;
 import io.gravitee.resource.oauth2.auth0.configuration.OAuth2Auth0ResourceConfiguration;
 import io.vertx.rxjava3.core.Vertx;
 import java.lang.reflect.Field;
@@ -62,6 +63,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -69,7 +72,7 @@ import org.springframework.core.env.StandardEnvironment;
 
 /**
  * Starts the resource through doStart (configuration evaluation included) against an HTTPS server with a self-signed
- * certificate serving the JWKS, and checks which SSL settings the HTTP client really uses.
+ * certificate serving the JWKS and userinfo, and checks which SSL settings the HTTP client really uses.
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayNameGeneration(DisplayNameGenerator.ReplaceUnderscores.class)
@@ -78,6 +81,7 @@ class OAuth2Auth0ResourceSslStartupTest {
     private static final String DOMAIN = "my-tenant.us.auth0.com";
     private static final String AUDIENCE = "https://my-api.example.com";
     private static final String JWKS_PATH = "/" + DOMAIN + "/.well-known/jwks.json";
+    private static final String USERINFO_PATH = "/" + DOMAIN + "/userinfo";
     private static final String WARNING = "the authorization server certificate is not fully verified";
     private static final ObjectMapper MAPPER = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
@@ -91,6 +95,7 @@ class OAuth2Auth0ResourceSslStartupTest {
     private Node node;
 
     private ListAppender<ILoggingEvent> logs;
+    private Vertx vertx;
     private OAuth2Auth0Resource resource;
     private String baseUrl;
 
@@ -106,6 +111,7 @@ class OAuth2Auth0ResourceSslStartupTest {
         wiremock.stubFor(
             get(urlEqualTo(JWKS_PATH)).willReturn(aResponse().withStatus(200).withBody(new JWKSet(signingKey.toPublicJWK()).toString()))
         );
+        wiremock.stubFor(get(urlEqualTo(USERINFO_PATH)).willReturn(aResponse().withStatus(200).withBody("{\"sub\":\"auth0|ssl-test\"}")));
         logs = new ListAppender<>();
         logs.start();
         ((Logger) LoggerFactory.getLogger(OAuth2Auth0Resource.class)).addAppender(logs);
@@ -116,6 +122,9 @@ class OAuth2Auth0ResourceSslStartupTest {
         ((Logger) LoggerFactory.getLogger(OAuth2Auth0Resource.class)).detachAppender(logs);
         if (resource != null) {
             resource.doStop();
+        }
+        if (vertx != null) {
+            vertx.close().blockingAwait();
         }
     }
 
@@ -143,6 +152,14 @@ class OAuth2Auth0ResourceSslStartupTest {
         }
 
         @Test
+        void should_refuse_userinfo_from_an_untrusted_server() throws Exception {
+            startOverHttpsIgnoringJwksFailure("");
+
+            assertThat(userInfo().isSuccess()).isFalse();
+            wiremock.verify(0, getRequestedFor(urlEqualTo(USERINFO_PATH)));
+        }
+
+        @Test
         void should_not_log_a_warning() throws Exception {
             startOverHttpsIgnoringJwksFailure("");
 
@@ -154,37 +171,39 @@ class OAuth2Auth0ResourceSslStartupTest {
     class With_explicit_ssl_settings {
 
         @Test
-        void should_fetch_the_keys_and_warn_when_trust_all_is_enabled() throws Exception {
-            startOverHttps(",\"ssl\":{\"trustAll\":true,\"hostnameVerifier\":false}");
+        void should_fetch_the_keys_when_trust_all_is_enabled() throws Exception {
+            startOverHttps(ssl(true, false));
 
             assertThat(introspect(validToken()).isSuccess()).isTrue();
-            assertThat(warnings()).singleElement().asString().contains("trustAll=true", "hostnameVerifier=false");
+        }
+
+        @ParameterizedTest(name = "trustAll={0}, hostnameVerifier={1}")
+        @CsvSource({ "true, false", "true, true", "false, false" })
+        void should_warn_when_certificate_or_hostname_verification_is_disabled(boolean trustAll, boolean hostnameVerifier)
+            throws Exception {
+            startOverHttpsIgnoringJwksFailure(ssl(trustAll, hostnameVerifier));
+
+            assertThat(warnings()).singleElement().asString().contains("trustAll=" + trustAll, "hostnameVerifier=" + hostnameVerifier);
         }
 
         @Test
-        void should_warn_when_only_trust_all_is_enabled() throws Exception {
-            startOverHttpsIgnoringJwksFailure(",\"ssl\":{\"trustAll\":true,\"hostnameVerifier\":true}");
+        void should_get_userinfo_when_trust_all_is_enabled() throws Exception {
+            startOverHttps(ssl(true, false));
 
-            assertThat(warnings()).singleElement().asString().contains("trustAll=true", "hostnameVerifier=true");
-        }
-
-        @Test
-        void should_warn_when_only_hostname_verification_is_disabled() throws Exception {
-            startOverHttpsIgnoringJwksFailure(",\"ssl\":{\"trustAll\":false,\"hostnameVerifier\":false}");
-
-            assertThat(warnings()).singleElement().asString().contains("trustAll=false", "hostnameVerifier=false");
+            assertThat(userInfo().isSuccess()).isTrue();
+            wiremock.verify(1, getRequestedFor(urlEqualTo(USERINFO_PATH)));
         }
 
         @Test
         void should_not_warn_with_secure_settings() throws Exception {
-            startOverHttpsIgnoringJwksFailure(",\"ssl\":{\"trustAll\":false,\"hostnameVerifier\":true}");
+            startOverHttpsIgnoringJwksFailure(ssl(false, true));
 
             assertThat(warnings()).isEmpty();
         }
 
         @Test
         void should_not_warn_for_an_http_server() throws Exception {
-            start("http://localhost:" + wiremock.getPort() + "/", ",\"ssl\":{\"trustAll\":true,\"hostnameVerifier\":false}");
+            start("http://localhost:" + wiremock.getPort() + "/", ssl(true, false));
 
             assertThat(warnings()).isEmpty();
         }
@@ -206,7 +225,8 @@ class OAuth2Auth0ResourceSslStartupTest {
     private void start(String auth0BaseUrl, String ssl) throws Exception {
         baseUrl = auth0BaseUrl;
         TestDeploymentContext deploymentContext = new TestDeploymentContext(templateEngine);
-        deploymentContext.addComponent(Vertx.class, Vertx.vertx());
+        vertx = Vertx.vertx();
+        deploymentContext.addComponent(Vertx.class, vertx);
         deploymentContext.addComponent(Node.class, node);
         deploymentContext.addComponent(Configuration.class, new SpringEnvironmentConfiguration(new StandardEnvironment()));
 
@@ -243,6 +263,16 @@ class OAuth2Auth0ResourceSslStartupTest {
     private OAuth2Response introspect(String token) throws Exception {
         CompletableFuture<OAuth2Response> response = new CompletableFuture<>();
         resource.introspect(token, response::complete);
+        return response.get(10, TimeUnit.SECONDS);
+    }
+
+    private static String ssl(boolean trustAll, boolean hostnameVerifier) {
+        return ",\"ssl\":{\"trustAll\":" + trustAll + ",\"hostnameVerifier\":" + hostnameVerifier + "}";
+    }
+
+    private UserInfoResponse userInfo() throws Exception {
+        CompletableFuture<UserInfoResponse> response = new CompletableFuture<>();
+        resource.userInfo("an-access-token", response::complete);
         return response.get(10, TimeUnit.SECONDS);
     }
 
