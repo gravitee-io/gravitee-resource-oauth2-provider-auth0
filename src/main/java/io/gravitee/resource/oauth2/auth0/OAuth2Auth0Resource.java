@@ -176,7 +176,7 @@ public class OAuth2Auth0Resource extends OAuth2Resource<OAuth2Auth0ResourceConfi
             .nodeConfiguration(deploymentContext.getComponent(Configuration.class))
             .defaultTarget(targetUrl.toString())
             .httpOptions(HttpClientOptionsMapper.INSTANCE.map(configuration().getHttpClientOptions()))
-            .sslOptions(SslOptionsMapper.INSTANCE.map(configuration().getSslOptions()))
+            .sslOptions(SslOptionsMapper.INSTANCE.map(sslOptions))
             .proxyOptions(HttpProxyOptionsMapper.INSTANCE.map(configuration().getHttpProxyOptions()))
             .build()
             .createHttpClient()
