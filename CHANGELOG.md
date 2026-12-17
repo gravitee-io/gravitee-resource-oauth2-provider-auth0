@@ -1,3 +1,11 @@
+## [2.0.2](https://github.com/gravitee-io/gravitee-resource-oauth2-provider-auth0/compare/2.0.1...2.0.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* cache the JWKS per retrieval settings ([290c800](https://github.com/gravitee-io/gravitee-resource-oauth2-provider-auth0/commit/290c8004edd69afdcce3a9e4ceb37ea3a341345d))
+* share the JWKS load per cache entry and release it on a failed start ([56e8d8e](https://github.com/gravitee-io/gravitee-resource-oauth2-provider-auth0/commit/56e8d8ed1b3650ddbd7eb9e28348f67869362eb8))
+
 ## [2.0.1](https://github.com/gravitee-io/gravitee-resource-oauth2-provider-auth0/compare/2.0.0...2.0.1) (2026-12-16)
 
 
