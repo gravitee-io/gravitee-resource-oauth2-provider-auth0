@@ -15,6 +15,11 @@
  */
 package io.gravitee.resource.oauth2.auth0.contentretriever.vertx;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import io.gravitee.node.api.configuration.Configuration;
 import io.gravitee.node.vertx.client.http.VertxHttpClientFactory;
 import io.gravitee.node.vertx.client.http.VertxHttpClientOptions;
@@ -34,6 +39,12 @@ import io.vertx.rxjava3.core.http.HttpClient;
 import io.vertx.rxjava3.core.http.HttpClientRequest;
 import java.net.URI;
 import java.net.URL;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -44,11 +55,17 @@ public class VertxContentRetriever implements ContentRetriever {
     private static final int DEFAULT_CONNECT_TIMEOUT = 2000;
     private static final long DEFAULT_REQUEST_TIMEOUT = 2000L;
 
+    private static final ObjectMapper SCOPE_MAPPER = JsonMapper.builder()
+        .enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+        .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+        .build();
+
     private final Vertx vertx;
     private final Configuration nodeConfiguration;
 
     private HttpClient httpClient;
     private final OAuth2Auth0ResourceConfiguration configuration;
+    private final String retrievalScope;
 
     public VertxContentRetriever(
         final Vertx vertx,
@@ -58,6 +75,31 @@ public class VertxContentRetriever implements ContentRetriever {
         this.vertx = vertx;
         this.nodeConfiguration = nodeConfiguration;
         this.configuration = configuration;
+        this.retrievalScope = retrievalScope(configuration);
+    }
+
+    @Override
+    public String retrievalScope() {
+        return retrievalScope;
+    }
+
+    /**
+     * Digest of every option the HTTP client is built from. The options are serialized whole rather than field by field,
+     * so that an option added later is part of the scope without anyone having to remember it.
+     */
+    static String retrievalScope(OAuth2Auth0ResourceConfiguration configuration) {
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("http", configuration.getHttpClientOptions());
+        options.put("proxy", configuration.getHttpProxyOptions());
+        options.put("ssl", configuration.getSslOptions());
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(SCOPE_MAPPER.writeValueAsBytes(options));
+            return HexFormat.of().formatHex(digest);
+        } catch (JsonProcessingException | NoSuchAlgorithmException e) {
+            // A scope of its own: this retriever never shares keys, which is safe but loads them once more.
+            log.warn("Unable to compute the JWKS retrieval scope, keys will not be shared with other resources: {}", e.getMessage());
+            return UUID.randomUUID().toString();
+        }
     }
 
     public Single<Content> retrieve(String url) {
