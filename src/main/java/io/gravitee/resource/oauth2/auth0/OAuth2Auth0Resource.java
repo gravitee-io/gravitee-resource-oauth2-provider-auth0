@@ -186,11 +186,7 @@ public class OAuth2Auth0Resource extends OAuth2Resource<OAuth2Auth0ResourceConfi
                 new Consumer<Throwable>() {
                     @Override
                     public void accept(Throwable throwable) throws Throwable {
-                        logger.warn(
-                            "Failed to pre-load JWKS from {}. Token validation will be attempted at first request: {}",
-                            jwksUri,
-                            throwable.getMessage()
-                        );
+                        logger.warn("Failed to pre-load JWKS from {}, the resource cannot start: {}", jwksUri, throwable.getMessage());
                     }
                 }
             )
