@@ -207,6 +207,9 @@ public class OAuth2Auth0Resource extends OAuth2Resource<OAuth2Auth0ResourceConfi
     @Override
     protected void doStop() throws Exception {
         super.doStop();
+        if (sourceResolver != null) {
+            sourceResolver.release();
+        }
         try {
             httpClient.close();
         } catch (IllegalStateException ise) {
