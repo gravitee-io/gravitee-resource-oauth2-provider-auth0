@@ -1,3 +1,10 @@
+## [2.0.3](https://github.com/gravitee-io/gravitee-resource-oauth2-provider-auth0/compare/2.0.2...2.0.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** update gravitee-plugin-common-configurations to 1.5.2 ([47d8e48](https://github.com/gravitee-io/gravitee-resource-oauth2-provider-auth0/commit/47d8e48e71a0c76b3146c14ba1f7c92371b9e091))
+
 ## [2.0.2](https://github.com/gravitee-io/gravitee-resource-oauth2-provider-auth0/compare/2.0.1...2.0.2) (2026-12-17)
 
 
